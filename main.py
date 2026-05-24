@@ -5,5 +5,5 @@ from transform import fft
 def main():
     ...
 
-if __name__ == "__MAIN__":
+if __name__ == "__main__":
     main()
