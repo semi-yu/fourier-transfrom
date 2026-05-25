@@ -1,29 +1,82 @@
 import sys
-import pygame
-from transform import fft
+import threading
+import queue
 
+import pygame
+import numpy as np
+
+from config import Config
+from listener import Listener
+from processor import Processor
 
 pygame.init()
-screen = pygame.display.set_mode((800, 600))
+screen = pygame.display.set_mode((Config.WIDTH, Config.HEIGHT))
 clock = pygame.time.Clock()
 
-def process_file(event):
-    print(event.file)
-
 def main():
-    while True:
-        screen.fill((255, 255, 255))
+    # audio data queue
+    buffer = queue.Queue()
 
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
+    # listening producer
+    listener = Listener(Config.RATE, Config.CHUNK, buffer)
+    listener.config()
 
-            elif event.type == pygame.DROPFILE:
-                process_file(event)
+    spectrogram = pygame.Surface((Config.WIDTH, Config.HEIGHT))
 
-        pygame.display.update()
-        clock.tick(60)
+    def update_spectogram(data):
+        spectrogram.blit(spectrogram, (-1, 0))
+
+        for y in range(Config.HEIGHT):
+            intensity = int(np.clip(data[y % len(data)], 0, 255))
+
+            spectrogram.set_at((Config.WIDTH - 1, Config.HEIGHT - 1 - y), (intensity, intensity, intensity))
+
+    # processing consumer
+    def process(queue):
+        while True:
+            result = queue.get()
+            if result is None: break
+
+            _, data = result
+
+            processed = Processor(data) \
+                        .generate() \
+                        .windowing() \
+                        .fourier_transform() \
+                        .absolute() \
+                        .logscale() \
+                        .result()
+
+            update_spectogram(processed)
+
+            queue.task_done()
+
+    consumer = threading.Thread(target=process, args=(buffer,))
+    consumer.daemon = True
+    consumer.start()
+
+    running = True
+
+    try:
+        while running:
+            screen.fill((255, 255, 255))
+
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    running = False
+
+            screen.blit(spectrogram, (0, 0))
+            pygame.display.flip()
+            pygame.display.update()
+            clock.tick(60)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        buffer.put(None)
+        consumer.join()
+
+        pygame.quit()
+        sys.exit()
 
 if __name__ == "__main__":
     main()
